@@ -112,7 +112,7 @@ echo "[4/5] Mounting the volume..."
 mount -a
 
 echo "[5/5] Registering directory storage with Proxmox..."
-pvesm add dir "$STORAGE_ID" --path "$MOUNT_POINT" --content backup,iso,vztmpl
+pvesm add dir "$STORAGE_ID" --path "$MOUNT_POINT" --content backup,iso,vztmpl --nodes "$(hostname -s)" --is_mountpoint 1
 
 echo ""
 echo "=========================================="
