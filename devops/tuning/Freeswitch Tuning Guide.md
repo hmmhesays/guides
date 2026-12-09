@@ -1327,6 +1327,7 @@ lsmod | grep -E 'nf_(conntrack|nat)_sip'
 cat /sys/devices/system/clocksource/clocksource0/current_clocksource
 grep . /sys/devices/system/cpu/cpu0/cpufreq/{scaling_driver,scaling_governor,scaling_cur_freq,cpuinfo_min_freq,cpuinfo_max_freq}
 cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_available_governors   # see section 10
+grep . /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor | awk -F: '{print $2}' | sort | uniq -c   # every CPU: performance
 systemctl status cpu-governor@performance.service   # if you persisted the governor that way
 mpstat -P ALL 1            # per-CPU load incl. %steal, %soft
 ```
