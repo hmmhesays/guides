@@ -1,5 +1,7 @@
 # FreeSWITCH Kernel & NIC Tuning Guide
 
+ID: 7391ef80-9b4d-4d41-b459-267de0d89cd1
+
 Companion to `freeswitch-tuning-audit.sh`. This guide explains what each check in the audit looks at, why it matters for a FreeSWITCH media server, and what to do when it flags something.
 
 The script only reads kernel, sysctl and NIC state. It never reads FreeSWITCH's configuration or changes anything.
@@ -491,6 +493,33 @@ Power-saving makes CPUs slow down and sleep when idle. Media load is idle most o
   The boot-time check searches `/etc/systemd/system` (units and drop-ins), `/etc/rc.local` and `/etc/network/interfaces` for a line that sets `performance`. A unit kept elsewhere, or a configuration-management agent that sets it after boot, won't be found, so treat the INFO as "check", not "broken".
 * **C-states:** limiting them (`intel_idle.max_cstate=1 processor.max_cstate=1` on the cmdline, or the `tuned` profile above) removes wake-up latency at the cost of power and heat. Do this only if you have measured jitter. Most boxes don't need it.
 * In a VM, there's usually no cpufreq governor to see; the hypervisor controls the real clocks.
+
+### Available governors
+
+The governors a CPU offers are listed in sysfs:
+
+```bash
+cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_available_governors
+conservative ondemand userspace powersave performance schedutil
+
+cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_driver     # which driver offers them
+cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor   # which one is active
+```
+
+What each one does, for a FreeSWITCH host:
+
+| Governor | What it does | For a media server |
+|----------|--------------|--------------------|
+| `performance` | Holds the CPU at the top of its allowed frequency range. | **Use this.** No ramp-up delay when a burst of packets arrives. |
+| `schedutil` | Sets frequency from the scheduler's own load figures for each CPU, so it reacts quickly. The default on many current kernels. | Better than the older dynamic governors, but it still ramps up after the load arrives. |
+| `ondemand` | Checks load at a fixed interval and jumps to full speed when it crosses a threshold, then steps back down. | Adds up to one sampling interval of delay at the start of each burst. |
+| `conservative` | Like `ondemand`, but raises and lowers frequency in small steps. | The slowest to respond. Avoid for bursty media load. |
+| `powersave` | With the generic drivers listed here, pins the CPU at its **lowest** frequency. | **Avoid.** Every packet is processed at minimum clock speed. |
+| `userspace` | Lets root or a program set a fixed frequency through `scaling_setspeed`. | For testing and benchmarking only. |
+
+**The list also tells you which driver mode you're in.** All six governors appear when a generic frequency driver is in charge: `acpi-cpufreq`, `intel_cpufreq` (the `intel_pstate` driver in passive mode), or `amd-pstate` in passive or guided mode. When `intel_pstate` or `amd-pstate-epp` runs in active mode, the list is only `performance powersave`. In that mode `powersave` is dynamic, with the CPU's energy/performance preference deciding how fast it ramps, so it's far less harmful than the generic `powersave` above. `performance` is still the choice for a media server in either mode.
+
+To make `performance` survive a reboot, see section 14, "CPU governor (Debian 12 and 13)".
 
 ### irqbalance
 
@@ -1294,6 +1323,7 @@ lsmod | grep -E 'nf_(conntrack|nat)_sip'
 # timing / CPU
 cat /sys/devices/system/clocksource/clocksource0/current_clocksource
 cpupower frequency-info
+cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_available_governors   # see section 10
 systemctl status cpu-performance.service   # if you persisted the governor that way
 mpstat -P ALL 1            # per-CPU load incl. %steal, %soft
 ```
