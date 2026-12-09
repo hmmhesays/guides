@@ -490,7 +490,7 @@ Power-saving makes CPUs slow down and sleep when idle. Media load is idle most o
   | All on `performance`, but nothing found that sets it at boot | INFO: it was probably set by hand and may revert after a reboot |
   | No governor exposed | INFO (usual in VMs) |
 
-  The boot-time check searches `/etc/systemd/system` (units and drop-ins), `/etc/rc.local` and `/etc/network/interfaces` for a line that sets `performance`. A unit kept elsewhere, or a configuration-management agent that sets it after boot, won't be found, so treat the INFO as "check", not "broken".
+  The boot-time check looks for an enabled `*@performance.service` instance whose template writes `scaling_governor` (the `cpu-governor@.service` unit from section 14, wherever the template file lives), and searches `/etc/systemd/system` (units and drop-ins), `/etc/rc.local` and `/etc/network/interfaces` for a line that sets `performance`. A unit kept elsewhere, or a configuration-management agent that sets it after boot, won't be found, so treat the INFO as "check", not "broken".
 * **C-states:** limiting them (`intel_idle.max_cstate=1 processor.max_cstate=1` on the cmdline, or the `tuned` profile above) removes wake-up latency at the cost of power and heat. Do this only if you have measured jitter. Most boxes don't need it.
 * In a VM, there's usually no cpufreq governor to see; the hypervisor controls the real clocks.
 
@@ -1220,7 +1220,7 @@ How it works:
 * **The BIOS/UEFI power profile:** "OS Control" or "Maximum Performance". Some firmware modes override what the OS asks for.
 * **VMs:** a guest usually has no governor at all (the audit reports "no cpufreq governor exposed"). Frequency is controlled by the hypervisor, so set this on the KVM hosts.
 
-After a reboot, `systemctl status cpu-governor@performance.service` should show it ran successfully, and every CPU should report `performance`. The audit's boot-time check looks for the word `performance` in unit files; the template doesn't contain it (the governor comes from the unit name), so the audit still reports the INFO "nothing found that sets it at boot" for this setup until its check is updated to recognise enabled `cpu-governor@performance` units.
+After a reboot, `systemctl status cpu-governor@performance.service` should show it ran successfully, and every CPU should report `performance`. The audit's CPU line should read `OK CPU governor: performance(N) (set at boot by: enabled unit (cpu-governor@performance.service))`.
 
 ### Kernel command line (THP, C-states)
 

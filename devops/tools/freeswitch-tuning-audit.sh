@@ -203,7 +203,7 @@ if [ -z "$govs" ]; then
   msg INFO "no cpufreq governor exposed (VM, or frequency fixed by firmware)"
 elif grep -qv '^performance(' <<<"$(tr ' ' '\n' <<<"$govs" | grep .)"; then
   msg WARN "CPU governor: $govs- frequency ramp-up adds latency on bursty media load; performance is preferred (driver: $(rd /sys/devices/system/cpu/cpu0/cpufreq/scaling_driver))"
-  note "CPU governor, now: cpupower frequency-set -g performance (Debian: apt install linux-cpupower). Persist it with a oneshot unit /etc/systemd/system/cpu-performance.service: [Service] Type=oneshot ExecStart=/usr/bin/cpupower frequency-set -g performance RemainAfterExit=yes [Install] WantedBy=multi-user.target, then systemctl enable --now cpu-performance.service. Or use tuned-adm profile latency-performance (also limits C-states) - not both. Also set the BIOS power profile to OS control / max performance. Guide section 14."
+  note "CPU governor, now: for g in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do echo performance > \"\$g\"; done (lost at reboot). Persist it with the template unit /etc/systemd/system/cpu-governor@.service from guide section 14, then: systemctl daemon-reload && systemctl enable --now cpu-governor@performance.service. Or use tuned-adm profile latency-performance (also limits C-states) - not both. Also set the BIOS power profile to OS control / max performance."
 else
   # performance now - but will it survive a reboot? Look for whatever sets it at boot.
   persist=""
@@ -212,6 +212,17 @@ else
   units=$(grep -lsE 'frequency-set[^#]*(-g|--governor)[ =]*performance|performance[^#]*scaling_governor|scaling_governor[^#]*performance' \
             /etc/systemd/system/*.service /etc/systemd/system/*/*.conf /etc/rc.local /etc/network/interfaces 2>/dev/null | xargs -r -n1 basename | paste -sd ' ')
   [ -n "$units" ] && persist+="boot script ($units) "
+  # Template units take the governor from the instance name, so look for an enabled *@performance.service
+  # whose template writes scaling_governor (or runs cpupower frequency-set)
+  inst=""
+  for w in /etc/systemd/system/*.wants/*@performance.service; do
+    [ -e "$w" ] || [ -L "$w" ] || continue
+    u=$(basename "$w"); t="${u%%@*}@.service"
+    for d in /etc/systemd/system /run/systemd/system /usr/local/lib/systemd/system /usr/lib/systemd/system /lib/systemd/system; do
+      if grep -qsE 'scaling_governor|frequency-set' "$d/$t"; then [[ " $inst " == *" $u "* ]] || inst+="$u "; break; fi
+    done
+  done
+  [ -n "$inst" ] && persist+="enabled unit (${inst% }) "
   if has tuned-adm && systemctl is-active -q tuned 2>/dev/null; then
     tp=$(tuned-adm active 2>/dev/null | sed -n 's/^Current active profile: //p'); persist+="tuned profile ${tp:-?} "
   fi
@@ -220,8 +231,8 @@ else
   if [ -n "$persist" ]; then
     msg OK "CPU governor: $govs(set at boot by: ${persist% })"
   else
-    msg INFO "CPU governor: $govs- but nothing found that sets it at boot (no unit, tuned profile, sysfsutils or kernel default); it may revert to powersave/schedutil after a reboot"
-    note "CPU governor persistence: on Debian 12/13 add a oneshot unit /etc/systemd/system/cpu-performance.service running /usr/bin/cpupower frequency-set -g performance (package linux-cpupower), WantedBy=multi-user.target, then systemctl enable cpu-performance.service. Guide section 14."
+    msg INFO "CPU governor: $govs- but nothing found that sets it at boot (no enabled cpu-governor@performance unit, other boot script, tuned profile, sysfsutils or kernel default); it may revert to powersave/schedutil after a reboot"
+    note "CPU governor persistence: add the template unit /etc/systemd/system/cpu-governor@.service from guide section 14 (a oneshot that writes the instance name to every scaling_governor; no packages needed), then: systemctl daemon-reload && systemctl enable cpu-governor@performance.service."
   fi
 fi
 cst=$(grep -oE '(intel_idle\.max_cstate|processor\.max_cstate|idle)=[^ ]+' /proc/cmdline | paste -sd ' ')
