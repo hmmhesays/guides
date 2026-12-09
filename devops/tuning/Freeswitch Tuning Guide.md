@@ -478,9 +478,9 @@ Power-saving makes CPUs slow down and sleep when idle. Media load is idle most o
 
 * **Governor:** `performance` keeps clocks high. With `intel_pstate`, the `powersave` governor is actually dynamic and not as bad as the name suggests, but `performance` still has the lowest latency.
   ```bash
-  cpupower frequency-set -g performance      # now; lost at reboot
+  for g in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do echo performance > "$g"; done   # now; lost at reboot
   ```
-  `cpupower` alone doesn't survive a reboot. To make it permanent, see section 14, "CPU governor". Also check the BIOS/UEFI power profile ("Max Performance" or "OS Control"). A firmware-controlled profile can override the OS.
+  Writing to sysfs like this doesn't survive a reboot. To make it permanent, see section 14, "CPU governor". Also check the BIOS/UEFI power profile ("Max Performance" or "OS Control"). A firmware-controlled profile can override the OS.
 * **How the script reports it:**
 
   | Situation | Result |
@@ -1168,22 +1168,20 @@ SUBSYSTEM=="net", ACTION=="add", KERNEL=="eno1", ATTR{tx_queue_len}="5000"
 
 ### CPU governor (Debian 12 and 13)
 
-`cpupower frequency-set -g performance` and writes to `scaling_governor` last only until the next reboot. Debian has no built-in setting for the governor, and the kernel's boot-time default can't be relied on for the drivers most servers use (next point). A small systemd unit is the reliable way, whichever driver is active (`intel_pstate`, `amd-pstate` or `acpi-cpufreq`).
+Writes to `scaling_governor` last only until the next reboot. Debian has no built-in setting for the governor, and the kernel's boot-time default can't be relied on for the drivers most servers use (next point). A small systemd unit is the reliable way, whichever driver is active (`intel_pstate`, `amd-pstate` or `acpi-cpufreq`).
 
-**Recommended: `cpupower` plus a oneshot unit**
+**Recommended: a template unit**
 
-```bash
-apt install linux-cpupower
-```
+The governor is a parameter of the unit's name, so one file covers every governor: `cpu-governor@performance.service` sets `performance`, `cpu-governor@schedutil.service` sets `schedutil`, and so on. It writes to sysfs directly, so there's nothing to install.
 
 ```ini
-# /etc/systemd/system/cpu-performance.service
+# /etc/systemd/system/cpu-governor@.service
 [Unit]
-Description=Set CPU frequency governor to performance
+Description=Set CPU frequency governor to %i
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/cpupower frequency-set -g performance
+ExecStart=/bin/sh -c 'for g in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do [ -w "$$g" ] && echo "$$1" > "$$g"; done' _ %i
 RemainAfterExit=yes
 
 [Install]
@@ -1192,17 +1190,22 @@ WantedBy=multi-user.target
 
 ```bash
 systemctl daemon-reload
-systemctl enable --now cpu-performance.service
+systemctl enable --now cpu-governor@performance.service
+systemctl status cpu-governor@performance.service
 grep . /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor | awk -F: '{print $2}' | sort | uniq -c   # every CPU: performance
 ```
 
-Without installing anything, use a direct sysfs write as the `ExecStart` line instead:
+How it works:
 
-```ini
-ExecStart=/bin/sh -c 'for g in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do echo performance > "$$g"; done'
-```
-
-The `$$` is deliberate: systemd expands `$g` itself before the shell runs, so a single `$` writes to an empty path and silently does nothing.
+* **`%i`** is the part of the unit name after the `@` (`performance`). systemd fills it in, in the `Description` and as the last argument of `ExecStart`. The `@` in the file name is what makes it a template: without it, `%i` is empty.
+* **`_ %i`** passes the governor to the shell script as `$1`. With `sh -c`, the first argument after the script becomes `$0` (here a placeholder, `_`), and the next becomes `$1`. Passing it as an argument rather than pasting `%i` into the script keeps the instance name from being run as shell code.
+* **`$$`** is how systemd's documentation says to pass a literal `$` to the command. systemd replaces `${name}` anywhere on the command line, including inside the quoted script, and `$name` when it stands as a separate word. A plain `"$g"` inside the quotes happens to pass through untouched, but `$$` keeps the script working if someone later writes `${g}`.
+* **A misspelled governor fails loudly.** The kernel rejects an unknown governor name, `echo` fails, and the unit shows as failed in `systemctl status` instead of silently doing nothing. Check the spelling against `scaling_available_governors` (section 10).
+* **Only one instance should be enabled.** Two enabled instances (say `performance` and `schedutil`) would both run at boot and the last one wins. To switch, disable one and enable the other:
+  ```bash
+  systemctl disable --now cpu-governor@performance.service
+  systemctl enable --now cpu-governor@schedutil.service
+  ```
 
 **Why not the kernel parameter.** `cpufreq.default_governor=performance` on the kernel command line works for the generic drivers such as `acpi-cpufreq`. With `intel_pstate` in active mode (most current Intel servers), the kernel documentation ties the default policy to the `CONFIG_CPU_FREQ_DEFAULT_GOV_PERFORMANCE` build option (otherwise `powersave`) and doesn't say the generic parameter applies. Check your kernel's build default with `grep CONFIG_CPU_FREQ_DEFAULT_GOV /boot/config-$(uname -r)`. The unit sidesteps the question.
 
@@ -1210,14 +1213,14 @@ The `$$` is deliberate: systemd expands `$g` itself before the shell runs, so a 
 
 **Alternative: `tuned`.** `apt install tuned`, then `tuned-adm profile latency-performance`. It persists by itself and sets the governor, but also limits deep C-states (section 10): lower wake-up latency, more power and heat. Use either `tuned` or the unit, not both, or they'll fight over the setting.
 
-**Avoid `cpufrequtils`.** Older guides use the `cpufrequtils` package and `/etc/default/cpufrequtils`. `cpupower`, from Debian's `linux-cpupower` package, is the maintained tool built from the kernel source. The audit still recognises `cpufrequtils` if a host already uses it.
+**No extra packages needed.** Older guides use the `cpufrequtils` package and `/etc/default/cpufrequtils`, or the `cpupower` tool. Neither is needed: the governor is a plain sysfs setting, and the template unit above writes it directly. The audit still recognises `cpufrequtils` if a host already uses it.
 
 **Also check:**
 
 * **The BIOS/UEFI power profile:** "OS Control" or "Maximum Performance". Some firmware modes override what the OS asks for.
 * **VMs:** a guest usually has no governor at all (the audit reports "no cpufreq governor exposed"). Frequency is controlled by the hypervisor, so set this on the KVM hosts.
 
-After a reboot, the audit's CPU line should read `OK CPU governor: performance(N) (set at boot by: boot script (cpu-performance.service))`.
+After a reboot, `systemctl status cpu-governor@performance.service` should show it ran successfully, and every CPU should report `performance`. The audit's boot-time check looks for the word `performance` in unit files; the template doesn't contain it (the governor comes from the unit name), so the audit still reports the INFO "nothing found that sets it at boot" for this setup until its check is updated to recognise enabled `cpu-governor@performance` units.
 
 ### Kernel command line (THP, C-states)
 
@@ -1322,8 +1325,8 @@ lsmod | grep -E 'nf_(conntrack|nat)_sip'
 
 # timing / CPU
 cat /sys/devices/system/clocksource/clocksource0/current_clocksource
-cpupower frequency-info
+grep . /sys/devices/system/cpu/cpu0/cpufreq/{scaling_driver,scaling_governor,scaling_cur_freq,cpuinfo_min_freq,cpuinfo_max_freq}
 cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_available_governors   # see section 10
-systemctl status cpu-performance.service   # if you persisted the governor that way
+systemctl status cpu-governor@performance.service   # if you persisted the governor that way
 mpstat -P ALL 1            # per-CPU load incl. %steal, %soft
 ```
