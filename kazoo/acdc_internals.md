@@ -1,3 +1,6 @@
+project_id: a606f4e9-23c6-4093-a62c-79d842b79361
+thread_id: 59ccbc27-85b9-4d0d-8014-330d4cad0423
+
 # ACDC 4.4: Crossbar API and Internals Reference
 
 **Version:** 4 (draft) · **Date:** 2026-12-06 · **Ref:** ACDC-019 (covers ACDC-001 to ACDC-018)
