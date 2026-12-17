@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
-# build-freeswitch.sh - FreeSWITCH + private libraries + mod_kazoo for Kazoo 4.4, Debian 13.
+# build-freeswitch-1.11.5.sh - FreeSWITCH v1.11.5 + private libraries + mod_kazoo for Kazoo 4.4, Debian 13.
+#
+# The v1.11.5 build. FreeSWITCH v1.11.4 has its own guide and script
+# (build-freeswitch-1.11.4.sh): it bundles libsrtp and has lower library floors.
 #
 # project_id: 5a3e63e4-08e9-49f2-85df-f35252825779
 # thread_id: 5f6acf3c-a55f-4227-b48b-9da695e058b8
@@ -10,7 +13,7 @@
 # It never touches another version's folder and never starts or stops a service.
 #
 # Usage (as root):
-#   ./build-freeswitch.sh [options] [section ...]
+#   ./build-freeswitch-1.11.5.sh [options] [section ...]
 #
 #   No section: run every section in order.
 #   Sections:   packages deps source configure build sounds check config service
@@ -28,14 +31,12 @@
 #   A section named on the command line runs even if a --no-* flag would skip it.
 #
 # Examples:
-#   ./build-freeswitch.sh                         # full build of v1.11.5
-#   ./build-freeswitch.sh --no-config             # everything but Kazoo's config
-#   ./build-freeswitch.sh config                  # (re)apply Kazoo's config only
-#   ./build-freeswitch.sh --force-config config   # replace the config, keeping a backup
-#   ./build-freeswitch.sh --from build            # build, install and the rest
-#   PREV_FSROOT=/usr/local/freeswitch-1.11.4 ./build-freeswitch.sh   # v1.11.5, reusing 1.11.4's conf + sounds
-#   FSVER=v1.11.4 SOFIA_TAG=v1.13.19 LIBKS_TAG=v2.0.11 SPANDSP_TAG=v3.1.1 SWC_TAG=v2.0.6 \
-#     ./build-freeswitch.sh                                        # rebuild 1.11.4 as first built
+#   ./build-freeswitch-1.11.5.sh                         # full build of v1.11.5
+#   ./build-freeswitch-1.11.5.sh --no-config             # everything but Kazoo's config
+#   ./build-freeswitch-1.11.5.sh config                  # (re)apply Kazoo's config only
+#   ./build-freeswitch-1.11.5.sh --force-config config   # replace the config, keeping a backup
+#   ./build-freeswitch-1.11.5.sh --from build            # build, install and the rest
+#   PREV_FSROOT=/usr/local/freeswitch-1.11.4 ./build-freeswitch-1.11.5.sh   # reuse 1.11.4's conf + sounds
 #
 # Safe to re-run: clones are reused, libraries already installed are skipped,
 # and an existing Kazoo config is left alone unless --force-config is given.
@@ -46,8 +47,8 @@ set -Eeuo pipefail
 : "${FSVER:=v1.11.5}"                         # FreeSWITCH tag
 : "${KERL_OTP:=/root/erlang/27.3.4.20}"       # kerl install; same Erlang as the Kazoo node
 
-: "${LIBKS_TAG:=v2.1.0}"                      # v1.11.5 needs libks2 >= 2.0.11 (v1.11.4: >= 2.0.0)
-: "${SOFIA_TAG:=v1.13.20}"                    # v1.11.5 needs >= 1.13.20 (v1.11.4: >= 1.13.18)
+: "${LIBKS_TAG:=v2.1.0}"                      # v1.11.5 needs libks2 >= 2.0.11
+: "${SOFIA_TAG:=v1.13.20}"                    # v1.11.5 needs sofia-sip-ua >= 1.13.20
 : "${SPANDSP_TAG:=v3.1.2}"                    # >= 3.1.1
 : "${SWC_TAG:=v2.0.7}"                        # signalwire-c; >= 2.0.0
 : "${LIBSRTP_TAG:=v2.8.3}"                    # v1.11.5 no longer bundles libsrtp; needs libsrtp2 >= 2.1.0
@@ -57,7 +58,10 @@ set -Eeuo pipefail
 : "${LIBBACKTRACE_REF:=0b9b49cf4a2c9229fc052d6716e1528b2f23e91a}"
 
 : "${MOD_KAZOO_URL:=https://github.com/openkazoo/freeswitch-mod_kazoo.git}"
-: "${MOD_KAZOO_REF:=4.4}"                     # OpenKazoo 4.4 branch; or a tag/commit. Pin a commit for repeatable builds
+# OpenKazoo's 4.4 branch at its head on 17 Dec 2026 (commit of 23 May 2026), the same
+# commit the v1.11.4 build used and tested. A branch name (MOD_KAZOO_REF=4.4) follows it.
+: "${MOD_KAZOO_REF:=366c446941cf63f76f965607baa5c78d2d673e56}"
+: "${MOD_KAZOO_BRANCH:=4.4}"                  # branch to compare the pin with: a warning lists any newer commits
 : "${KAZOO_CONFIGS_URL:=https://github.com/2600hz/kazoo-configs-freeswitch.git}"
 : "${KAZOO_CONFIGS_REF:=4.3}"
 
@@ -76,18 +80,13 @@ set -Eeuo pipefail
 # Known commit of each pinned tag, as <checkout folder>@<tag> (checked with
 # git ls-remote on 17 Dec 2026). After checkout the script stops if a listed tag
 # points anywhere else (a re-pointed tag). Tags not listed are not checked; the
-# commit is printed so you can add it here. The older tags are the 1.11.4 build's.
+# commit is printed so you can add it here.
 declare -A PINNED_COMMITS=(
   [freeswitch@v1.11.5]=4bd5e8085484b876ef69813d75bc73bbebf660cb
-  [freeswitch@v1.11.4]=795228ad43ecc8ebd679d15fc189e66de94c252a
   [libks@v2.1.0]=e0d99b6cce169718903753fb183a9e3bff6700b6
-  [libks@v2.0.11]=bae185d56da5b36807b539af0388403e85379305
   [sofia-sip@v1.13.20]=32d723dd1877f00ac8fa119b2544a97c460593e2
-  [sofia-sip@v1.13.19]=6dce59d35535e6dd3945c7b0f76dbf1ba884202d
   [spandsp@v3.1.2]=8a1ca58291c9d8bd2f5adf1f86f1e2d56f7b3b0d
-  [spandsp@v3.1.1]=8f1e1646bdec99eac5fd2cd92c35563f736b9b89
   [signalwire-c@v2.0.7]=37b5c560478a9345d2bd709b1299829cbc2979ec
-  [signalwire-c@v2.0.6]=77d018bd56c5ed8b5fa07371060640a23c2b23c9
   [libsrtp@v2.8.3]=64e5ecf17f546428a3ecd23851489a959a8ba0dd
 )
 
@@ -167,7 +166,7 @@ need() {   # need PATH MESSAGE: stop if an earlier section hasn't produced PATH
 prune_loads() {
   local file=$1 mode=$2 m
   [ -f "$file" ] || return 0
-  for m in $(grep -oE '^[[:space:]]*<load module="mod_[a-z0-9_]+"' "$file" | grep -oE 'mod_[a-z0-9_]+'); do
+  for m in $(grep -oE '^[[:space:]]*<load module="mod_[a-z0-9_]+"' "$file" | grep -oE 'mod_[a-z0-9_]+' || true); do
     [ ! -f "$FSROOT/mod/$m.so" ] || continue
     if [ "$mode" = remove ]; then
       sed -i -E "/^[[:space:]]*<load module=\"$m\"[[:space:]]*\/>/d" "$file"
@@ -299,10 +298,31 @@ section_deps() {
 }
 
 # ---- 3. FreeSWITCH source and modules.conf -----------------------------------
+# Note when OpenKazoo's mod_kazoo branch has moved past the pinned commit, listing
+# the newer commits. clone_at has just fetched, so origin/<branch> is current.
+kazoo_branch_news() {
+  local dir=$FSSRC/mod_kazoo pin tip ahead
+  pin=$(git -C "$dir" rev-parse HEAD)
+  if ! tip=$(git -C "$dir" rev-parse -q --verify "refs/remotes/origin/$MOD_KAZOO_BRANCH^{commit}"); then
+    warn "mod_kazoo: no $MOD_KAZOO_BRANCH branch at $MOD_KAZOO_URL to compare the pinned commit with"
+  elif [ "$pin" = "$tip" ]; then
+    echo "    mod_kazoo: at the head of OpenKazoo's $MOD_KAZOO_BRANCH branch (no newer commits)"
+  elif git -C "$dir" merge-base --is-ancestor "$pin" "$tip"; then
+    ahead=$(git -C "$dir" rev-list --count "$pin..$tip")
+    warn "mod_kazoo: OpenKazoo's $MOD_KAZOO_BRANCH branch has moved $ahead commit(s) past the pinned ${pin:0:12}, to ${tip:0:12}. This build still uses the pin; review the commits listed in the source section's output and set MOD_KAZOO_REF to test them."
+    echo "    mod_kazoo: newer commits on $MOD_KAZOO_BRANCH (newest first):"
+    git -C "$dir" log --format='      %h %cs %s' "$pin..$tip" | head -15
+    [ "$ahead" -le 15 ] || echo "      ... and $((ahead - 15)) more"
+  else
+    warn "mod_kazoo: the pinned ${pin:0:12} isn't on OpenKazoo's $MOD_KAZOO_BRANCH branch (now ${tip:0:12}): the branch was rewritten, or MOD_KAZOO_REF comes from elsewhere. Check before relying on it."
+  fi
+}
+
 section_source() {
   log "source: FreeSWITCH, mod_kazoo and modules.conf"
   clone_at https://github.com/signalwire/freeswitch "$FSVER"         "$FSSRC/freeswitch"
   clone_at "$MOD_KAZOO_URL"                           "$MOD_KAZOO_REF" "$FSSRC/mod_kazoo"
+  kazoo_branch_news
 
   cd "$FSSRC/freeswitch"
   grep -n -A1 -E 'PKG_CHECK_MODULES\(\[(KS|SPANDSP|SOFIA_SIP|SIGNALWIRE_CLIENT|[A-Z_]*SRTP[A-Z0-9_]*)\]' configure.ac \
@@ -471,13 +491,13 @@ section_check() {
   fi
   [ ${#unresolved[@]} -eq 0 ] || die "unresolved libraries (listed above)"
 
-  # SRTP: built into libfreeswitch up to 1.11.4; from 1.11.5 a separate libsrtp2,
-  # which should be the OpenSSL build in deps/, not Debian's NSS build.
+  # SRTP: v1.11.5 loads a separate libsrtp2, which should be the OpenSSL build in
+  # deps/, not Debian's NSS build. (v1.11.4 built libsrtp into libfreeswitch.)
   local fsldd srtp srtpldd
   fsldd=$(ldd "$FSROOT/lib/libfreeswitch.so" 2>/dev/null || true)
   srtp=$(awk '$1 ~ /^libsrtp2\.so/ {print $3}' <<<"$fsldd")
   if [ -z "$srtp" ]; then
-    echo "    SRTP: built into libfreeswitch (FreeSWITCH 1.11.4 or earlier)"
+    warn "libfreeswitch loads no libsrtp2: this isn't a v1.11.5 build (v1.11.4 built libsrtp in). Check FSVER and the source section."
   else
     srtpldd=$(ldd "$srtp" 2>/dev/null || true)
     if grep -q 'libnss3\.so' <<<"$srtpldd"; then
@@ -501,25 +521,38 @@ section_check() {
 section_config() {
   log "config: Kazoo's FreeSWITCH config"
   need "$FSROOT/bin/freeswitch" "nothing installed in $FSROOT: run the build section first"
-  local conf=$FSROOT/conf kconf left backup
-  if [ -f "$conf/autoload_configs/kazoo.conf.xml" ]; then
-    if [ "$FORCE_CONFIG" != 1 ]; then
-      echo "    $conf already holds a Kazoo config, leaving it (--force-config replaces it)"
-      prune_loads "$conf/autoload_configs/modules.conf.xml" report
-      return 0
+  local conf=$FSROOT/conf kconf left backup n
+  if [ -f "$conf/autoload_configs/kazoo.conf.xml" ] && [ "$FORCE_CONFIG" != 1 ]; then
+    echo "    $conf already holds a Kazoo config, leaving it (--force-config replaces it)"
+    prune_loads "$conf/autoload_configs/modules.conf.xml" report
+    return 0
+  fi
+  # Get the new config's source before moving anything, so a bad PREV_FSROOT or a
+  # failed clone leaves conf/ as it was.
+  if [ -n "$PREV_FSROOT" ]; then
+    need "$PREV_FSROOT/conf/autoload_configs/kazoo.conf.xml" "$PREV_FSROOT/conf is not a Kazoo config"
+  else
+    clone_at "$KAZOO_CONFIGS_URL" "$KAZOO_CONFIGS_REF" "$FSSRC/kazoo-configs-freeswitch"
+  fi
+  # Never delete a config: move whatever is there aside first. After a first
+  # make install that's FreeSWITCH's sample (vanilla) config; with --force-config
+  # it's the Kazoo config being replaced. Two runs in one second get .1, .2, ...
+  if [ -e "$conf" ]; then
+    backup=$conf.bak-$(date +%Y%m%d-%H%M%S) n=
+    while [ -e "$backup${n:+.$n}" ]; do n=$((${n:-0} + 1)); done
+    backup=$backup${n:+.$n}
+    mv -T "$conf" "$backup"
+    if [ -f "$backup/autoload_configs/kazoo.conf.xml" ]; then
+      echo "    old Kazoo config moved to $backup"
+    else
+      echo "    FreeSWITCH's sample config moved to $backup"
     fi
-    backup=$conf.bak-$(date +%Y%m%d-%H%M%S)
-    mv "$conf" "$backup"
-    echo "    old config moved to $backup"
   fi
 
   if [ -n "$PREV_FSROOT" ]; then
-    need "$PREV_FSROOT/conf/autoload_configs/kazoo.conf.xml" "$PREV_FSROOT/conf is not a Kazoo config"
-    rm -rf "$conf" && cp -a "$PREV_FSROOT/conf" "$conf"
+    cp -a "$PREV_FSROOT/conf" "$conf"
     echo "    copied from $PREV_FSROOT/conf"
   else
-    clone_at "$KAZOO_CONFIGS_URL" "$KAZOO_CONFIGS_REF" "$FSSRC/kazoo-configs-freeswitch"
-    rm -rf "$conf"
     cp -r "$FSSRC/kazoo-configs-freeswitch/freeswitch" "$conf"
 
     # Hard-coded paths from 2600hz's packaged layout -> this build's directories.
