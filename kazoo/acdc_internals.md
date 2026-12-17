@@ -772,10 +772,11 @@ Severity: **High** = breaks a feature or is a security/scaling risk, **Med** = w
 | 10.56 | Unfinished or unused code | Low |
 
 ### 10.1 Restart authorization is not enforced
-- `cb_agents:authorize/3` refuses non-superduper callers with `{'halt', Context}`, but `api_util` only treats `{'stop', Context}` as a refusal.
-- **With `cb_simple_authz` loaded (the usual case):** it returns `true` for any caller whose token belongs to the requested account **or any ancestor account**, with no priv-level check. The `halt` is ignored, so **any authenticated user of the account, or of a parent account, can restart any agent**.
-- **Without `cb_simple_authz`:** `kz_term:is_empty({'halt', C})` is `false`, so the result is kept, and `[{'halt', C}]` matches no `case` branch in `is_permitted_nouns`. The request crashes.
-- **Mitigation:** block `POST .../agents/*/restart` at your proxy, or change the code to return `{'stop', Context}`.
+- `cb_agents:authorize/3` refuses a non-superduper caller by returning `{'halt', Context1}`, where `Context1 = cb_context:add_system_error('forbidden', Context)`.
+- `crossbar_bindings:filter_out_failed/1` has no `'halt'` clause. The tuple falls through to `not kz_term:is_empty(Term)`, which is `true`, so `{'halt', Context1}` counts as a success.
+- **With `cb_simple_authz` loaded:** `api_util:is_permitted_verb_on_module/4` refuses only on `[{'stop', Context1}|_]`. Anything else, `[{'halt', Context1}]` included, returns `{'true', Req, Context0}`. The request is permitted and the `forbidden` error is thrown away. `cb_simple_authz` already allows any caller whose token belongs to the requested account or an ancestor account, with no priv-level check. So **any authenticated user of the account, or of a parent account, can restart any agent**.
+- **Without `cb_simple_authz`:** `api_util:is_permitted_nouns/4` has no `case` branch for `[{'halt', Context1}]`. The request crashes with a `case_clause` error.
+- **Mitigation:** block `POST .../agents/*/restart` at your proxy, or change the return to `{'stop', Context1}`.
 
 ### 10.2 Roster operations only see the first page (50 agents)
 - `GET /queues/{QID}` (`agents`) and `GET /roster` return at most 50 agents.
