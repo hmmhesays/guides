@@ -312,8 +312,9 @@ doesn't have, stop: something was committed to `1.0` by mistake.
 git rev-parse --short fix/1.0-fetch-timeout
 ```
 
-- **The author doesn't approve their own change.** While you're working alone, review
-  your own diff in the PR. A second approver is required once the team joins.
+- **The author doesn't approve their own change, unless they're working alone.** In that
+  case, review your own diff in the PR and say so in the closing comment. Once the team
+  joins, a second approver is required.
 - **New commits need another review** before they're deployed, including changes the
   main project asks for. Reopen the PR or open a new one.
 - **`site/` changes are reviewed the same way,** then go to staging. They never get a PR
