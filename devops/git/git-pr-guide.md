@@ -37,7 +37,7 @@ yourself before they're merged. Use it the same way for every project.
 | `switch -c <name>` | Creates a branch and moves to it |
 | `switch -C <name>` | Same, but **resets the branch if it exists**, dropping commits only it had |
 | `switch --detach` | Views a commit without being on any branch |
-| `--no-track` | Doesn't link the new branch to the one it started from |
+| `--no-track` | Stops Git linking the new branch to the remote branch it started from (see [section 4](#4-start-a-change)) |
 | `push -u` | Pushes and links the branch, so later a plain `git push` works |
 | `--force-with-lease` | Overwrites the branch on the remote, unless it has changes you haven't fetched |
 | `--delete` (push) | Deletes a branch on the remote |
@@ -208,6 +208,19 @@ git fetch upstream
 # Create your branch from upstream's 1.0 and move to it
 git switch --no-track -c fix/1.0-fetch-timeout upstream/1.0
 ```
+
+**Why `--no-track`?** When you create a branch from a remote branch such as
+`upstream/1.0`, Git normally links the two automatically. `--no-track` stops that.
+Without it:
+
+- `git status` compares your work with `upstream/1.0`, not with the copy in your fork.
+- `git pull` brings new `upstream/1.0` commits into your branch, when you may not expect it.
+- `git push` fails under Git's default settings, because `fix/1.0-fetch-timeout` and
+  `1.0` have different names. With some settings changed, it would try to push to `1.0`
+  instead.
+
+Your first `git push -u origin fix/1.0-fetch-timeout` then links the branch to your fork,
+which is what you want.
 
 Don't start from your fork's `1.0`, which may be out of date, or from staging, which
 contains your other work.
