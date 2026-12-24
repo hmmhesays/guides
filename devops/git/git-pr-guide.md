@@ -294,6 +294,10 @@ git fetch upstream
 git push origin refs/remotes/upstream/1.0:refs/heads/1.0
 ```
 
+Instead of the last two commands, you can select `1.0` in your fork on GitHub, then use
+**Sync fork** and **Update branch**. If either method reports commits that upstream
+doesn't have, stop: something was committed to `1.0` by mistake.
+
 1. On GitHub, open a new pull request from your fork.
 2. **Set the base to your fork:** `YOU/PROJECT`, branch `1.0`. GitHub tends to preselect
    the main project, so change it.
